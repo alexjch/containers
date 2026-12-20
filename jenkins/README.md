@@ -15,7 +15,7 @@ podman build -t jenkins:latest -f jenkins/Dockerfile .
 Create a network and start Jenkins. Podman detects systemd and sets up what it needs, so `--privileged` is not required.
 
 ```
-podman network create jenkins-net
+./common/ensure-network.sh jenkins-net
 
 podman run -d --name jenkins \
     --network jenkins-net \
