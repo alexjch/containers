@@ -56,6 +56,87 @@ podman network connect jenkins-net <container>
 
 Use a network you created: the default `podman` network does not resolve container names.
 
+## Builder
+
+`Containerfile.builder` is a second container that runs the jobs. Jenkins logs in over SSH as the `jenkins` user and starts its agent there. It is based on the latest Fedora and includes sshd, OpenJDK 25, git, gcc, g++ and make.
+
+### Build and start
+
+Run from project root directory. The key pair is what Jenkins uses to log in; the builder only gets the public half.
+
+```
+podman build --pull=newer -t jenkins-builder:latest -f jenkins/Containerfile.builder .
+
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/jenkins_builder
+
+podman run -d --name jenkins-builder \
+    --network jenkins-net \
+    -e JENKINS_PUBKEY="$(cat ~/.ssh/jenkins_builder.pub)" \
+    -v jenkins-builder-home:/home/jenkins \
+    -v jenkins-builder-hostkeys:/etc/ssh/hostkeys \
+    jenkins-builder:latest
+```
+
+The volumes keep the workspaces and the SSH host key when the container is recreated. Port 22 is not published: only containers on `jenkins-net` need it.
+
+### Connect it to Jenkins
+
+1. Install the **SSH Build Agents** plugin if it is missing.
+2. In **Manage Jenkins > Nodes**, add a permanent agent:
+   - Remote root directory: `/home/jenkins`
+   - Labels: `builder`
+   - Launch method: **Launch agents via SSH**
+   - Host: `jenkins-builder`
+   - Credentials: **SSH Username with private key**, username `jenkins`, and the contents of `~/.ssh/jenkins_builder`
+   - Host Key Verification Strategy: **Manually trusted key**
+3. Set the number of executors of the **Built-In Node** to 0, so jobs only run on builders.
+
+If the agent does not connect, check `podman logs jenkins-builder` and the agent log in Jenkins.
+
+### Extend the builder
+
+To add what a workload needs, create an image on top of the builder. SSH, the `jenkins` user and the start command are inherited. For example, `jenkins/Containerfile.builder-cmake` for C++ projects using CMake and Boost:
+
+```
+FROM localhost/jenkins-builder:latest
+
+RUN dnf -y install --setopt=install_weak_deps=False \
+    cmake \
+    ninja-build \
+    boost-devel && \
+    dnf clean all
+```
+
+Build and start it next to the first one, with its own name and volumes:
+
+```
+podman build -t jenkins-builder-cmake:latest -f jenkins/Containerfile.builder-cmake .
+
+podman run -d --name jenkins-builder-cmake \
+    --network jenkins-net \
+    -e JENKINS_PUBKEY="$(cat ~/.ssh/jenkins_builder.pub)" \
+    -v jenkins-builder-cmake-home:/home/jenkins \
+    -v jenkins-builder-cmake-hostkeys:/etc/ssh/hostkeys \
+    jenkins-builder-cmake:latest
+```
+
+Add it in Jenkins as another agent, with host `jenkins-builder-cmake` and label `cmake`. The same credentials work. Jobs select a builder by label:
+
+```
+pipeline {
+    agent { label 'cmake' }
+    stages {
+        stage('Build') {
+            steps {
+                sh 'cmake -G Ninja -B build && cmake --build build'
+            }
+        }
+    }
+}
+```
+
+Rebuild the extended image after rebuilding `jenkins-builder`, so it picks up the changes.
+
 ## Logs
 
 ```
