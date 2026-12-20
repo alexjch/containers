@@ -30,7 +30,8 @@ Open http://localhost:8080 and unlock it with the initial password:
 podman exec jenkins cat /var/lib/jenkins/secrets/initialAdminPassword
 ```
 
-Port 8080 is only published on localhost. Use `-p 8080:8080` to reach it from other machines.
+Port 8080 is only published on localhost. Use `-p 8080:8080` to reach it from other machines, alternatively tunnel the traffic using:
+`ssh -L -N 8080:localhost:8080 <user>@<remote host>`
 
 Jobs, plugins and configuration are kept in the `jenkins-home` volume, so the container can be removed and recreated.
 
